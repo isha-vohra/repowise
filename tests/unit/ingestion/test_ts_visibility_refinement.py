@@ -180,3 +180,41 @@ def test_export_shape_still_reads_a_commonjs_default() -> None:
     assert export_shape("src/mod.js", frozenset({"run"}), blob) == frozenset({"default"})
     read_only = b"export const run = 1;\nconst prev = module.exports;\n"
     assert export_shape("src/mod.ts", frozenset({"run"}), read_only) == frozenset({"run"})
+
+
+def test_module_augmentation_is_not_public_export() -> None:
+    src = """
+declare module "@formkit/inputs" {
+  export interface FormKitInputProps<Props> {
+    userSelect: { type: "userSelect"; value?: string };
+  }
+  export type AugmentAlias = string;
+  export class AugmentClass {
+    run(): void;
+  }
+}
+export interface LocalExport {
+  enabled: boolean;
+}
+"""
+    vis = _symbols(src)
+    assert vis["FormKitInputProps"] == "internal"
+    assert vis["AugmentAlias"] == "internal"
+    assert vis["AugmentClass"] == "internal"
+    assert vis["LocalExport"] == "public"
+
+
+def test_namespace_and_global_declarations_preserve_visibility() -> None:
+    src = """
+export namespace FeatureNS {
+  export interface PublicMember {}
+}
+declare global {
+  interface Window {
+    __APP_VERSION__: string;
+  }
+}
+"""
+    vis = _symbols(src)
+    assert vis["PublicMember"] == "public"
+    assert vis["Window"] == "private"

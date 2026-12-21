@@ -500,6 +500,16 @@ def ts_export_aliases(src: str) -> dict[str, str]:
     return {exported: local for exported, local in aliases.items() if local}
 
 
+def _is_ts_module_augmentation(node: Node) -> bool:
+    """True for TS ``declare module "<pkg>" { ... }`` augmentation blocks."""
+    if node.type != "module":
+        return False
+    name_node = node.child_by_field_name("name")
+    if name_node is not None:
+        return name_node.type == "string"
+    return any(ch.type == "string" for ch in node.children)
+
+
 def refine_ts_visibility(
     def_node: Node, current_visibility: str, name: str, deferred_exports: frozenset[str] | None
 ) -> str:
@@ -513,18 +523,31 @@ def refine_ts_visibility(
     ``export_statement`` or its name appears in a deferred-export form.
     Class/namespace members are left untouched (their visibility is governed
     by the member modifiers and the enclosing declaration's export).
+    Declarations inside a string-named module augmentation
+    (``declare module "pkg" { ... }``) merge into that external module's types
+    rather than exporting from this file, so they become ``internal`` and are
+    ignored by both dead-code passes.
     """
     if current_visibility != "public":
         return current_visibility
-    if deferred_exports is None:
-        return current_visibility
+    exported = False
+    classlike = False
     node = def_node.parent
     while node is not None:
-        if node.type == "export_statement":
-            return "public"
-        if node.type in _TS_CLASSLIKE_ANCESTORS:
-            return current_visibility
+        if _is_ts_module_augmentation(node):
+            return "internal"
+        if not exported and not classlike:
+            if node.type == "export_statement":
+                exported = True
+            elif node.type in _TS_CLASSLIKE_ANCESTORS:
+                classlike = True
         node = node.parent
+    if deferred_exports is None:
+        return current_visibility
+    if exported:
+        return "public"
+    if classlike:
+        return current_visibility
     if name in deferred_exports:
         return "public"
     return "private"
